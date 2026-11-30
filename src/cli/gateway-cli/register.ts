@@ -3,6 +3,7 @@ import type { Command } from "commander";
 import { formatDocsLink } from "../../../packages/terminal-core/src/links.js";
 import { colorize, isRich, theme } from "../../../packages/terminal-core/src/theme.js";
 import type { HealthSummary } from "../../commands/health.js";
+import { ADMIN_SCOPE } from "../../gateway/operator-scopes.js";
 import type { CostUsageSummary } from "../../infra/session-cost-usage.js";
 import type { DiagnosticStabilitySnapshot } from "../../logging/diagnostic-stability.js";
 import { defaultRuntime } from "../../runtime.js";
@@ -31,6 +32,7 @@ import { formatStabilityBytes, formatStabilityEvent } from "./stability-format.j
 import { runGatewayResume, runGatewaySuspend } from "./suspend-cli.js";
 
 type GatewayRpcOpts = Parameters<typeof callGatewayFromCliWithTransport>[1];
+type GatewayRpcExtraOptions = Parameters<typeof callGatewayFromCliWithTransport>[3];
 
 const loadWideAreaDnsModule = createLazyPromise(() => import("../../infra/widearea-dns.js"));
 const loadCostUsageRenderer = createLazyPromise(() => import("./usage-cost-renderer.js"));
@@ -53,12 +55,12 @@ async function callGatewayReadOnlyCli(
   method: string,
   opts: GatewayRpcOpts,
   params?: unknown,
-  signal?: AbortSignal,
+  extra?: GatewayRpcExtraOptions,
 ) {
   return await callGatewayFromCliWithTransport(method, opts, params, {
+    ...extra,
     defaultTimeoutMs: DEFAULT_GATEWAY_RPC_TIMEOUT_MS,
     sharedStateMode: "read-only",
-    signal,
   });
 }
 
@@ -71,7 +73,7 @@ async function callGatewayReadOnlyCliUnlessAborted(
   const signal = getAsyncWorkSignal();
   let result: unknown;
   try {
-    result = await callGatewayReadOnlyCli(method, opts, params, signal);
+    result = await callGatewayReadOnlyCli(method, opts, params, { signal });
   } catch (error) {
     if (!signal?.aborted) {
       throw error;
@@ -269,6 +271,7 @@ export function registerGatewayCli(program: Command) {
         "--expect-url <url>",
         "Fail if the resolved Gateway URL differs; preserves configured authentication",
       )
+      .option("--admin", "Request operator.admin scope for this call", false)
       .option("--params <json>", "JSON object string for params", "{}")
       .action(
         gatewayAction(async (method, opts, command) => {
@@ -281,7 +284,8 @@ export function registerGatewayCli(program: Command) {
               : opts;
           const rpcOpts = resolveGatewayRpcOptionsWithLocalPort(callOpts, command);
           const params = parseGatewayCallParams(String(opts.params ?? "{}"));
-          const result = await callGatewayReadOnlyCli(method, rpcOpts, params);
+          const extra = opts.admin ? { scopes: [ADMIN_SCOPE] } : undefined;
+          const result = await callGatewayReadOnlyCli(method, rpcOpts, params, extra);
           if (rpcOpts.json) {
             defaultRuntime.writeJson(result);
             return;
@@ -376,7 +380,7 @@ export function registerGatewayCli(program: Command) {
           const rpcOpts = resolveGatewayRpcOptionsWithLocalPort(opts, command);
           let result: unknown;
           try {
-            result = await callGatewayReadOnlyCli("health", rpcOpts, undefined, signal);
+            result = await callGatewayReadOnlyCli("health", rpcOpts, undefined, { signal });
           } catch (error) {
             if (signal?.aborted) {
               return;

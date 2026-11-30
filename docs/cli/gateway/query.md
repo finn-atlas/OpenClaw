@@ -434,6 +434,11 @@ resolved URL before connecting and fails if the destination changed. Automation
 can obtain the endpoint from `gateway.url` in `openclaw status --json`; a redacted
 URL cannot serve as an exact endpoint assertion.
 
+Use `--admin` when an operation must retain owner semantics or another
+`operator.admin` capability. The Gateway still verifies that the selected
+credential grants that scope. Without this flag, the CLI requests the method's
+least-privilege scope.
+
 ```bash
 openclaw gateway call status
 openclaw gateway call health --port 18999
@@ -466,6 +471,12 @@ Ordinary operator terminals and non-message Gateway diagnostics are unchanged.
 
 <ParamField path="--params <json>" type="string" default="{}">
   JSON object string for params.
+</ParamField>
+<a id="param-admin"></a>
+
+<ParamField path="--admin" type="boolean" default="false">
+  Request `operator.admin` for this call. The Gateway rejects the connection if
+  the selected credential does not grant that scope.
 </ParamField>
 <a id="param-url-2"></a>
 

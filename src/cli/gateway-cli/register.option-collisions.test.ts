@@ -7,7 +7,12 @@ import { expectCallCount } from "./run-loop-cleanup.test-support.js";
 
 const mocks = await vi.hoisted(async () => ({
   callGatewayCli: vi.fn(
-    async (method: string, _opts: unknown, _params?: unknown): Promise<unknown> => {
+    async (
+      method: string,
+      _opts: unknown,
+      _params?: unknown,
+      _extra?: unknown,
+    ): Promise<unknown> => {
       if (method === "gateway.suspend.prepare") {
         return {
           status: "ready",
@@ -268,6 +273,22 @@ describe("gateway register option collisions", () => {
     await parse("call", "health", "--url", "ws://127.0.0.1:19084", "--port", "19084", "--json");
 
     expectCliError("Use either --url or --port, not both.");
+  });
+
+  it("requests admin scope only when gateway call opts in", async () => {
+    await parse("call", "agent", "--admin", "--params", '{"message":"repair"}', "--json");
+
+    expect(callGatewayCli).toHaveBeenCalledExactlyOnceWith(
+      "agent",
+      expect.objectContaining({ json: true }),
+      { message: "repair" },
+      expect.objectContaining({ scopes: ["operator.admin"] }),
+    );
+
+    vi.clearAllMocks();
+    await parse("call", "agent", "--params", '{"message":"routine"}', "--json");
+
+    expect(callGatewayCli.mock.calls[0]?.[3]).not.toHaveProperty("scopes");
   });
 
   it("uses the effective local port and timeout for gateway health auth diagnostics", async () => {
