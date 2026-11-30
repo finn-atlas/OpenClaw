@@ -294,6 +294,19 @@ describe("gateway register option collisions", () => {
     await parse("call", "plugin.custom.unclassified", "--json");
 
     expect(callGatewayCli.mock.calls[0]?.[3]).toMatchObject({ scopes: [] });
+
+    vi.clearAllMocks();
+    await parse(
+      "call",
+      "plugins.sessionAction",
+      "--params",
+      '{"pluginId":"remote-plugin","actionId":"mutate"}',
+      "--json",
+    );
+
+    const pluginScopes = callGatewayCli.mock.calls[0]?.[3] as { scopes?: string[] } | undefined;
+    expect(pluginScopes?.scopes).toContain("operator.write");
+    expect(pluginScopes?.scopes).not.toContain("operator.admin");
   });
 
   it("uses the effective local port and timeout for gateway health auth diagnostics", async () => {

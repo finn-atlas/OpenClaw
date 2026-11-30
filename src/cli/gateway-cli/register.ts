@@ -287,7 +287,9 @@ export function registerGatewayCli(program: Command) {
           const params = parseGatewayCallParams(String(opts.params ?? "{}"));
           const scopes = opts.admin
             ? [ADMIN_SCOPE]
-            : resolveLeastPrivilegeOperatorScopesForMethod(method, params);
+            : resolveLeastPrivilegeOperatorScopesForMethod(method, params).filter(
+                (scope) => scope !== ADMIN_SCOPE,
+              );
           const result = await callGatewayReadOnlyCli(method, rpcOpts, params, { scopes });
           if (rpcOpts.json) {
             defaultRuntime.writeJson(result);

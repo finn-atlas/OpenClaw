@@ -437,7 +437,7 @@ URL cannot serve as an exact endpoint assertion.
 Use `--admin` when an operation must retain owner semantics or another
 `operator.admin` capability. The Gateway still verifies that the selected
 credential grants that scope. Without this flag, the CLI requests the method's
-least-privilege scope.
+method-aware non-admin scopes; unclassified methods request no scopes.
 
 ```bash
 openclaw gateway call status
