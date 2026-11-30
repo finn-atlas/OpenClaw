@@ -3,6 +3,7 @@ import type { Command } from "commander";
 import { formatDocsLink } from "../../../packages/terminal-core/src/links.js";
 import { colorize, isRich, theme } from "../../../packages/terminal-core/src/theme.js";
 import type { HealthSummary } from "../../commands/health.js";
+import { resolveLeastPrivilegeOperatorScopesForMethod } from "../../gateway/method-scopes.js";
 import { ADMIN_SCOPE } from "../../gateway/operator-scopes.js";
 import type { CostUsageSummary } from "../../infra/session-cost-usage.js";
 import type { DiagnosticStabilitySnapshot } from "../../logging/diagnostic-stability.js";
@@ -284,8 +285,10 @@ export function registerGatewayCli(program: Command) {
               : opts;
           const rpcOpts = resolveGatewayRpcOptionsWithLocalPort(callOpts, command);
           const params = parseGatewayCallParams(String(opts.params ?? "{}"));
-          const extra = opts.admin ? { scopes: [ADMIN_SCOPE] } : undefined;
-          const result = await callGatewayReadOnlyCli(method, rpcOpts, params, extra);
+          const scopes = opts.admin
+            ? [ADMIN_SCOPE]
+            : resolveLeastPrivilegeOperatorScopesForMethod(method, params);
+          const result = await callGatewayReadOnlyCli(method, rpcOpts, params, { scopes });
           if (rpcOpts.json) {
             defaultRuntime.writeJson(result);
             return;

@@ -288,7 +288,12 @@ describe("gateway register option collisions", () => {
     vi.clearAllMocks();
     await parse("call", "agent", "--params", '{"message":"routine"}', "--json");
 
-    expect(callGatewayCli.mock.calls[0]?.[3]).not.toHaveProperty("scopes");
+    expect(callGatewayCli.mock.calls[0]?.[3]).toMatchObject({ scopes: ["operator.write"] });
+
+    vi.clearAllMocks();
+    await parse("call", "plugin.custom.unclassified", "--json");
+
+    expect(callGatewayCli.mock.calls[0]?.[3]).toMatchObject({ scopes: [] });
   });
 
   it("uses the effective local port and timeout for gateway health auth diagnostics", async () => {
