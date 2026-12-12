@@ -4,13 +4,22 @@ import { setImmediate as nextTurn } from "node:timers/promises";
 import { expectDefined } from "@openclaw/normalization-core/expect";
 import { beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { createDeferred } from "../../../test/helpers/promise.js";
+import { resolveCommandOwnerAuthority } from "../../auto-reply/command-auth.js";
 import {
   resetAgentEventsForTest,
   rotateAgentEventLifecycleGeneration,
 } from "../../infra/agent-events.js";
+import { createOwnedTestInstance } from "../../plugins/plugin-instance.test-support.js";
+import { PluginInvocationScope } from "../../plugins/plugin-invocation-scope.js";
+import {
+  captureActivePluginRegistrySnapshot,
+  rollbackStagedPluginRegistry,
+  stageActivePluginRegistry,
+} from "../../plugins/runtime.js";
 import { captureSessionTarget } from "../../sessions/session-controller.lifecycle.js";
 import { rpcSourceTesting } from "../../sessions/session-lifecycle-admission.test-support.js";
 import { AsyncWorkScope, trackAsyncWork } from "../../shared/async-work-scope.js";
+import { createChannelTestPluginBase } from "../../test-utils/channel-plugins.js";
 import { registerChatAbortController } from "../chat-abort.js";
 import { createChatRunState } from "../server-chat-state.js";
 import type { GatewayRequestContext } from "../server-methods/types.js";
@@ -536,6 +545,59 @@ it.each([false, true])(
     } finally {
       acceptanceGate.resolve();
       vi.useRealTimers();
+    }
+  },
+);
+
+it.each(["active", "owner-revoked", "plugin-retired"])(
+  "detached execution checks its own authority after parent plugin scope closure (%s)",
+  async (state) => {
+    const previous = captureActivePluginRegistrySnapshot();
+    onTestFinished(() => {
+      rollbackStagedPluginRegistry(previous);
+    });
+    const instance = createOwnedTestInstance("discord");
+    const registry = instance.owner!.registry!;
+    registry.channels.push({
+      pluginId: "discord",
+      source: "test",
+      plugin: createChannelTestPluginBase({
+        id: "discord",
+        config: { formatAllowFrom: instance.wrap(({ allowFrom }) => allowFrom.map(String)) },
+      }),
+    });
+    stageActivePluginRegistry(registry, null, "default");
+    const parent = new PluginInvocationScope(registry, [instance], { retained: true });
+    onTestFinished(() => parent.release());
+    const cfg = { commands: { ownerAllowFrom: ["456"] } };
+    const ready = createDeferred();
+    const resume = createDeferred();
+    startTurn.mockImplementation(async ({ io }) => {
+      const authority = resolveCommandOwnerAuthority(cfg, { channel: "discord", senderId: "456" });
+      accept(io, "detached-child");
+      ready.resolve();
+      await resume.promise;
+      if (!authority.isCurrent(cfg)) {
+        throw new Error("Requester owner authority was revoked");
+      }
+      io.emitFinal([true, { status: "ok" }, undefined]);
+    });
+    const result = parent.run(() => requestTurn("detached-child", { expectFinal: true }));
+    await ready.promise;
+    parent.release();
+    if (state === "owner-revoked") {
+      cfg.commands.ownerAllowFrom = [];
+    }
+    if (state === "plugin-retired") {
+      instance.quiesce();
+    }
+    resume.resolve();
+    if (state === "plugin-retired") {
+      await expect(result).rejects.toThrow("Plugin discord was reloaded or disabled");
+    } else if (state === "owner-revoked") {
+      await expect(result).rejects.toThrow("Requester owner authority was revoked");
+    } else {
+      await expect(result).resolves.toMatchObject({ ok: true, payload: { status: "ok" } });
     }
   },
 );
