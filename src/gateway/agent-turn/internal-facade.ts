@@ -5,6 +5,7 @@ import {
   validateAgentWaitParams,
 } from "../../../packages/gateway-protocol/src/index.js";
 import { getAgentEventLifecycleGeneration } from "../../infra/agent-events.js";
+import { pluginInvocationContext } from "../../plugins/plugin-instance-scope.js";
 import { removedPluginCapabilityDescriptor } from "../../plugins/removed-capability-error.js";
 import {
   getRpcSourceForGateway,
@@ -276,88 +277,92 @@ export function createInternalAgentTurnFacade(
           ? { emitExecutionStarted: dispatchOptions.onExecutionStarted }
           : {}),
       };
-      const operation = context.trackExecution(async () => {
-        preparationOwnedByExecution = true;
-        let releaseExecutionSource: (() => void) | undefined;
-        try {
-          releaseExecutionSource = dispatchOptions.executionSource?.retain?.();
-          return await runWithGatewayRequestEnvelope(
-            method,
-            options.client,
-            async () => {
-              const [
-                { prepareAgentRequestPreflight },
-                { createAgentTurnService },
-                { captureAgentTurnPrincipal, resolveAgentTurnRunObserver },
-              ] = await Promise.all([
-                import("./agent-request-preflight.js"),
-                import("./agent-turn-service.js"),
-                import("./principal.js"),
-              ]);
-              if (dispatchOptions.prepareDispatchCurrent) {
-                await dispatchOptions.prepareDispatchCurrent();
-              }
-              throwIfGatewayDispatchAborted(method, dispatchOptions.signal);
-              entry?.assertOpen();
-              options.assertContextCurrent?.();
-              dispatchOptions.assertAdmissionCurrent?.();
-              entry?.release();
-              const principal = captureAgentTurnPrincipal(options.client);
-              const preflight = await prepareAgentRequestPreflight({
-                request,
-                context,
-                client: principal,
-                io,
-              });
-              if (!preflight) {
-                return;
-              }
-              const onRunObserved = resolveAgentTurnRunObserver({
-                principal,
-                registerToolEventRecipient: context.registerToolEventRecipient,
-              });
-              await createAgentTurnService(
-                { context, isWebchatConnect },
-                options.assertContextCurrent,
-              ).startTurn({
-                controllerInput: dispatchOptions.controllerInput,
-                preflight,
-                principal,
-                io,
-                onRunObserved,
-                assertAdmissionCurrent: dispatchOptions.assertAdmissionCurrent,
-                assertCancellationCurrent: dispatchOptions.assertCancellationCurrent
-                  ? () => {
-                      const owner = emittedAbortOwner?.entry;
-                      if (
-                        !owner ||
-                        emittedAbortOwner?.runId !== expectedRunId ||
-                        !owner.input.abortSignal.aborted ||
-                        !isSourceIdentityCurrent(owner)
-                      ) {
-                        throw new Error("Canceled agent request no longer owns its RPC source");
+      // Gateway-owned execution can outlive the requesting turn and its plugin scope.
+      // Source and operator authority remain explicit; plugin work admits its own scope.
+      const operation = context.trackExecution(() =>
+        pluginInvocationContext.exit(async () => {
+          preparationOwnedByExecution = true;
+          let releaseExecutionSource: (() => void) | undefined;
+          try {
+            releaseExecutionSource = dispatchOptions.executionSource?.retain?.();
+            return await runWithGatewayRequestEnvelope(
+              method,
+              options.client,
+              async () => {
+                const [
+                  { prepareAgentRequestPreflight },
+                  { createAgentTurnService },
+                  { captureAgentTurnPrincipal, resolveAgentTurnRunObserver },
+                ] = await Promise.all([
+                  import("./agent-request-preflight.js"),
+                  import("./agent-turn-service.js"),
+                  import("./principal.js"),
+                ]);
+                if (dispatchOptions.prepareDispatchCurrent) {
+                  await dispatchOptions.prepareDispatchCurrent();
+                }
+                throwIfGatewayDispatchAborted(method, dispatchOptions.signal);
+                entry?.assertOpen();
+                options.assertContextCurrent?.();
+                dispatchOptions.assertAdmissionCurrent?.();
+                entry?.release();
+                const principal = captureAgentTurnPrincipal(options.client);
+                const preflight = await prepareAgentRequestPreflight({
+                  request,
+                  context,
+                  client: principal,
+                  io,
+                });
+                if (!preflight) {
+                  return;
+                }
+                const onRunObserved = resolveAgentTurnRunObserver({
+                  principal,
+                  registerToolEventRecipient: context.registerToolEventRecipient,
+                });
+                await createAgentTurnService(
+                  { context, isWebchatConnect },
+                  options.assertContextCurrent,
+                ).startTurn({
+                  controllerInput: dispatchOptions.controllerInput,
+                  preflight,
+                  principal,
+                  io,
+                  onRunObserved,
+                  assertAdmissionCurrent: dispatchOptions.assertAdmissionCurrent,
+                  assertCancellationCurrent: dispatchOptions.assertCancellationCurrent
+                    ? () => {
+                        const owner = emittedAbortOwner?.entry;
+                        if (
+                          !owner ||
+                          emittedAbortOwner?.runId !== expectedRunId ||
+                          !owner.input.abortSignal.aborted ||
+                          !isSourceIdentityCurrent(owner)
+                        ) {
+                          throw new Error("Canceled agent request no longer owns its RPC source");
+                        }
+                        dispatchOptions.assertCancellationCurrent?.();
                       }
-                      dispatchOptions.assertCancellationCurrent?.();
-                    }
-                  : undefined,
-                executionSource: dispatchOptions.executionSource,
-                privateCompletion: dispatchOptions.privateCompletion,
-                replyExpectation: dispatchOptions.replyExpectation,
-                settleWakeReplay: dispatchOptions.settleWakeReplay,
-              });
-            },
-            {
-              context,
-              isWebchatConnect,
-              methodRegistry,
-              reject: (error) => io.emitAcceptance([false, undefined, error]),
-            },
-          );
-        } finally {
-          releaseExecutionSource?.();
-          entry?.release();
-        }
-      });
+                    : undefined,
+                  executionSource: dispatchOptions.executionSource,
+                  privateCompletion: dispatchOptions.privateCompletion,
+                  replyExpectation: dispatchOptions.replyExpectation,
+                  settleWakeReplay: dispatchOptions.settleWakeReplay,
+                });
+              },
+              {
+                context,
+                isWebchatConnect,
+                methodRegistry,
+                reject: (error) => io.emitAcceptance([false, undefined, error]),
+              },
+            );
+          } finally {
+            releaseExecutionSource?.();
+            entry?.release();
+          }
+        }),
+      );
       void operation.then(
         () => {
           if (!acceptance) {
