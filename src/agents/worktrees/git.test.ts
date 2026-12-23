@@ -554,6 +554,49 @@ describe("Git checkout discovery", () => {
     await expect(hasSelfContainedGitMetadata(root)).resolves.toBe(false);
   });
 
+  it("uses line-terminated worktree output when Git rejects the null terminator", async () => {
+    const root = tempDirs.make("openclaw-git-worktree-legacy-");
+    const repo = path.join(root, "repo");
+    await git(root, "init", "--quiet", "-b", "main", repo);
+
+    const run = processExec.runCommandWithTimeout;
+    const worktreeListCommands: string[][] = [];
+    vi.spyOn(processExec, "runCommandWithTimeout").mockImplementation(async (argv, options) => {
+      const args = argv.slice(argv.indexOf("-C") + 2);
+      if (args[0] === "worktree" && args[1] === "list") {
+        worktreeListCommands.push(args);
+      }
+      if (args.at(-1) === "-z") {
+        return createCommandResult({
+          code: 129,
+          stderr: "error: unknown switch `z'\nusage: git worktree list [<options>]\n",
+        });
+      }
+      return await run(argv, options);
+    });
+
+    await expect(listGitWorktrees(repo)).resolves.toEqual([
+      expect.objectContaining({ path: repo, branch: "refs/heads/main" }),
+    ]);
+    expect(worktreeListCommands).toEqual([
+      ["worktree", "list", "--porcelain", "-z"],
+      ["worktree", "list", "--porcelain"],
+    ]);
+  });
+
+  it("preserves worktree-list failures that are not option errors", async () => {
+    const run = vi
+      .spyOn(processExec, "runCommandWithTimeout")
+      .mockResolvedValue(
+        createCommandResult({ code: 128, stderr: "fatal: repository metadata unavailable\n" }),
+      );
+
+    await expect(listGitWorktrees("/missing/repository")).rejects.toThrow(
+      "repository metadata unavailable",
+    );
+    expect(run).toHaveBeenCalledOnce();
+  });
+
   it.for(["files", "reftable"] as const)(
     "parses native %s worktree paths, locks, symbolic heads, and detached tips",
     async (refStorage, context) => {

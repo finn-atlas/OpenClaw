@@ -395,10 +395,15 @@ async function readGitWorktreeList(
   repoRoot: string,
   options: Parameters<typeof runGit>[2] = {},
 ): Promise<string> {
-  return requireGitCommandOutput(
-    "git worktree list",
-    await runGit(repoRoot, ["worktree", "list", "--porcelain", "-z"], options),
+  const nullTerminated = await runGit(repoRoot, ["worktree", "list", "--porcelain", "-z"], options);
+  if (nullTerminated.termination !== "exit" || nullTerminated.code !== 129) {
+    return requireGitCommandOutput("git worktree list", nullTerminated);
+  }
+  const lineTerminated = requireGitCommandOutput(
+    "git worktree list --porcelain",
+    await runGit(repoRoot, ["worktree", "list", "--porcelain"], options),
   );
+  return lineTerminated.replaceAll("\r\n", "\n").replaceAll("\n", "\0");
 }
 
 function* worktreePaths(output: string): Generator<string, undefined> {
